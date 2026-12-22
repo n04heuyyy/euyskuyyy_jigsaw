@@ -11,7 +11,6 @@ GameObject:
   - component: {fileID: 5898459577778317815}
   - component: {fileID: 2601391475087191975}
   - component: {fileID: 528822469062911415}
-  - component: {fileID: 3616811219968741202}
   - component: {fileID: 6920910355848647207}
   m_Layer: 7
   m_Name: Chimmy
@@ -121,19 +120,6 @@ Rigidbody2D:
   m_SleepingMode: 0
   m_CollisionDetection: 1
   m_Constraints: 0
---- !u!114 &3616811219968741202
-MonoBehaviour:
-  m_ObjectHideFlags: 0
-  m_CorrespondingSourceObject: {fileID: 0}
-  m_PrefabInstance: {fileID: 0}
-  m_PrefabAsset: {fileID: 0}
-  m_GameObject: {fileID: 1888767206616495705}
-  m_Enabled: 1
-  m_EditorHideFlags: 0
-  m_Script: {fileID: 11500000, guid: dfe964957c065214cabdac693ee835e5, type: 3}
-  m_Name: 
-  m_EditorClassIdentifier: Assembly-CSharp::ObjectMovement
-  speed: 3
 --- !u!61 &6920910355848647207
 BoxCollider2D:
   m_ObjectHideFlags: 0

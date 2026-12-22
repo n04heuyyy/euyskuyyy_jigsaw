@@ -101,7 +101,7 @@ public class MainMenuUIManager : MonoBehaviour
         if (gridSizeText != null) gridSizeText.text = gridOptions[currentGridIndex];
 
         // Segarkan tampilan record time secara real-time
-        ObjectPreviewManager prevManager = Object.FindFirstObjectByType<ObjectPreviewManager>();
+        ObjectPreviewManager prevManager = Object.FindAnyObjectByType<ObjectPreviewManager>();
         if (prevManager != null) prevManager.UpdateBestTimeDisplay();
     }
 
@@ -175,7 +175,6 @@ public class MainMenuUIManager : MonoBehaviour
             UnityEditor.EditorApplication.isPlaying = false;
         #else
             Application.Quit();
-            // Dalam mode web ini akan memunculkan pesan lol XD
         #endif
     }
 
@@ -203,7 +202,7 @@ public class MainMenuUIManager : MonoBehaviour
         PlayerPrefs.SetFloat("ChosenSpeedValue", gameplaySpeedValue);
         
         // Kirim ID Unik Paket aktif saat ini ke gameplay
-        CustomPackManager packManager = Object.FindFirstObjectByType<CustomPackManager>();
+        CustomPackManager packManager = Object.FindAnyObjectByType<CustomPackManager>();
         if (packManager != null)
         {
             ObjectPackConfig activePack = packManager.GetActivePackConfig();

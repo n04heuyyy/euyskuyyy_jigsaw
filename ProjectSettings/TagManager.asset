@@ -13,7 +13,7 @@ TagManager:
   - UI
   - PuzzleSource
   - PuzzleTargets
-  - 
+  - Effects
   - 
   - 
   - 
@@ -47,5 +47,9 @@ TagManager:
   - name: UI
     uniqueID: 2726161475
     locked: 0
+  - name: Effects
+    uniqueID: 627647739
+    locked: 0
   m_RenderingLayers:
   - Default
+  m_MigratedRenderPipelines: []

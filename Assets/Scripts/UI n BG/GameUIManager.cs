@@ -21,6 +21,7 @@ public class GameUIManager : MonoBehaviour
     [SerializeField] private GameObject pauseOverlayPanel;
     [SerializeField] private AudioSource bgmAudioSource;
     private bool isPaused = false;
+    public static bool IsInputBlockedByUnpause { get; private set; } = false;
     
     private bool isWaitingForConfirmation = false;
     private Coroutine currentResetCoroutine;
@@ -32,6 +33,19 @@ public class GameUIManager : MonoBehaviour
     [SerializeField] private FadeManager fadeManager;
     [SerializeField] private WinManager winManager;
 
+    [Header("BGM Ducking")]
+    [SerializeField] private float duckVolumeMultiplier = 0.25f;
+    [SerializeField] private float fadeSpeed = 6f;
+    private float normalBgmVolume;
+    private float targetBgmVolume;
+
+    [Header("Timer Polish")]
+    [SerializeField] private float timerPulseSpeed = 3f;
+    [SerializeField] private float timerPulseAmount = 0.04f;
+    private Vector3 timerBaseScale;
+
+    [SerializeField] private ParticleSystem confettiVFX;
+
     void Start()
     {
         // Catat posisi awal panel saat tersembunyi tepat di belakang tombol reset
@@ -41,6 +55,14 @@ public class GameUIManager : MonoBehaviour
         float panelHeight = confirmationTextPanel.rect.height;
         textTargetPosition = textHiddenPosition + new Vector2(0f, -(panelHeight + 10));
         if (pauseOverlayPanel != null) pauseOverlayPanel.SetActive(false);
+
+        if (bgmAudioSource != null)
+        {
+            normalBgmVolume = bgmAudioSource.volume;
+            targetBgmVolume = normalBgmVolume;
+        }
+
+        if (timerText != null) timerBaseScale = timerText.transform.localScale;
         
         StartCoroutine(fadeManager.FadeInRoutine());
     }
@@ -49,6 +71,11 @@ public class GameUIManager : MonoBehaviour
     {
         if (isTimerRunning && !isPaused) // Jalankan timer jika game tidak dijeda
         {
+            if (timerText != null)
+            {
+                float pulse = 1f + Mathf.Sin(Time.time * timerPulseSpeed) * timerPulseAmount;
+                timerText.transform.localScale = timerBaseScale * pulse;
+            }
             elapsedTime += Time.deltaTime;
             UpdateTimerDisplay();
         }
@@ -60,6 +87,10 @@ public class GameUIManager : MonoBehaviour
             {
                 StartCoroutine(UnpauseGameRoutine());
             }
+        }
+        if (bgmAudioSource != null)
+        {
+            bgmAudioSource.volume = Mathf.MoveTowards(bgmAudioSource.volume, targetBgmVolume, Time.unscaledDeltaTime * fadeSpeed);
         }
     }
 
@@ -73,10 +104,12 @@ public class GameUIManager : MonoBehaviour
     public void StopTimerOnWin()
     {
         isTimerRunning = false; // Matikan timer
+        if (confettiVFX != null) confettiVFX.Play();
 
         // Hubungi WinManager untuk mencatat rekor dan memunculkan panel win
         if (winManager != null)
         {
+            targetBgmVolume = normalBgmVolume * duckVolumeMultiplier;
             winManager.HandleGameplayWinSystem(elapsedTime);
         }
     }
@@ -90,7 +123,7 @@ public class GameUIManager : MonoBehaviour
 
         if (bgmAudioSource != null && bgmAudioSource.isPlaying)
         {
-            bgmAudioSource.Pause(); // Hentikan musik
+            targetBgmVolume = normalBgmVolume * duckVolumeMultiplier;
         }
 
         // Munculkan layar jeda
@@ -99,18 +132,22 @@ public class GameUIManager : MonoBehaviour
 
     IEnumerator UnpauseGameRoutine()
     {
-        // Tunggu hingga akhir frame agar klik tidak bocor ke sistem drag kepingan
-        yield return new WaitForEndOfFrame();
+        IsInputBlockedByUnpause = true;
         isPaused = false;
-        Time.timeScale = 1f; // Jalankan lagi time physics
+        
+        // Sembunyikan layar jeda
+        if (pauseOverlayPanel != null) pauseOverlayPanel.SetActive(false);
 
         if (bgmAudioSource != null) 
         {
-            bgmAudioSource.UnPause(); // Jalankan musik kembali
+            targetBgmVolume = normalBgmVolume;
         }
 
-        // Sembunyikan layar jeda
-        if (pauseOverlayPanel != null) pauseOverlayPanel.SetActive(false);
+        Time.timeScale = 1f; // Jalankan lagi time physics
+
+        yield return new WaitForEndOfFrame();
+
+        IsInputBlockedByUnpause = false;
     }
 
     public void OnQuitToMainMenuClicked()
