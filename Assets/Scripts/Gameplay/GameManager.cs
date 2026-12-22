@@ -47,8 +47,14 @@ public class GameManager : MonoBehaviour
     private float lastClickTime = 0f;
     private const float DOUBLE_CLICK_TIME_THRESHOLD = 0.3f;
 
+    [Header("Custom Cursor")]
+    [SerializeField] private Texture2D defaultCursor;
+    [SerializeField] private Texture2D dragCursor;
+    [SerializeField] private Vector2 cursorHotspot = Vector2.zero;
+
     void Start()
     {
+        if (defaultCursor != null) Cursor.SetCursor(defaultCursor, cursorHotspot, CursorMode.Auto);
         // PlayerPrefs.GetInt/GetFloat mengambil data berdasarkan kata kunci (Key) yang kita simpan di MainMenuUIManager.
         // Angka di sebelah kanan (seperti 4, 5f, 0) adalah nilai cadangan (Fallback) jika data dari menu tidak ditemukan.
 
@@ -60,7 +66,7 @@ public class GameManager : MonoBehaviour
         float savedMusicVol = PlayerPrefs.GetFloat("MusicVolume", 0.75f);
         float savedSFXVol = PlayerPrefs.GetFloat("SFXVolume", 0.75f);
 
-        AudioSource[] allAudioSources = Object.FindObjectsByType<AudioSource>(FindObjectsSortMode.None);
+        AudioSource[] allAudioSources = Object.FindObjectsByType<AudioSource>();
         foreach (AudioSource source in allAudioSources)
         {
             if (source != null)
@@ -191,6 +197,8 @@ public class GameManager : MonoBehaviour
 
     void Update()
     {
+        if (GameUIManager.IsInputBlockedByUnpause) return;
+        
         Mouse currentMouse = Mouse.current;
         if (currentMouse == null) return;
 
@@ -220,6 +228,11 @@ public class GameManager : MonoBehaviour
         if (currentMouse.rightButton.wasPressedThisFrame) HandleClickRight(mousePosition);
     }
 
+    void OnDestroy()
+    {
+        Cursor.SetCursor(null, Vector2.zero, CursorMode.Auto);
+    }
+
     void HandleClickLeft(Vector2 mousePos)
     {
         Ray ray = Camera.main.ScreenPointToRay(mousePos);
@@ -229,7 +242,10 @@ public class GameManager : MonoBehaviour
             PuzzlePiece piece = hit.collider.GetComponent<PuzzlePiece>();
             if (piece != null && !piece.IsLocked())
             {
+                if (dragCursor != null) Cursor.SetCursor(dragCursor, cursorHotspot, CursorMode.Auto);
                 selectedPiece = piece;
+                TrailRenderer tr = selectedPiece.GetComponent<TrailRenderer>();
+                if (tr != null) { tr.Clear(); tr.emitting = true; }
 
                 // Saat di drag, bawa ke paling depan layar
                 // Kurangi nilai Z global sedikit saja agar paling dekat dengan kamera
@@ -244,7 +260,7 @@ public class GameManager : MonoBehaviour
                 dragOffset = selectedPiece.transform.position - new Vector3(worldMousePos.x, worldMousePos.y, selectedPiece.transform.position.z);
                 if (gameplayAudioSource != null && dragSFX != null)
                 {
-                    gameplayAudioSource.PlayOneShot(dragSFX, PlayerPrefs.GetFloat("SFXVolume", 0.75f));
+                    PlayRandomPitchSFX(dragSFX);
                 }
             }
         }
@@ -277,11 +293,14 @@ public class GameManager : MonoBehaviour
         selectedPiece.transform.position = tempPos;
 
         selectedPiece.SnapToNearestGrid(); 
+        TrailRenderer tr = selectedPiece.GetComponent<TrailRenderer>();
+        if (tr != null) tr.emitting = false;
         selectedPiece = null;
+        if (defaultCursor != null) Cursor.SetCursor(defaultCursor, cursorHotspot, CursorMode.Auto);
 
         if (gameplayAudioSource != null && dropSFX != null)
         {
-            gameplayAudioSource.PlayOneShot(dropSFX, PlayerPrefs.GetFloat("SFXVolume", 0.75f));
+            PlayRandomPitchSFX(dropSFX);
         }
     }
 
@@ -295,7 +314,7 @@ public class GameManager : MonoBehaviour
             if (piece != null) piece.RotatePiece();
             if (gameplayAudioSource != null && rotateSFX != null)
             {
-                gameplayAudioSource.PlayOneShot(rotateSFX, PlayerPrefs.GetFloat("SFXVolume", 0.75f));
+                PlayRandomPitchSFX(rotateSFX);
             }
         }
     }
@@ -316,7 +335,7 @@ public class GameManager : MonoBehaviour
 
                 if (gameplayAudioSource != null && rotateSFX != null)
                 {
-                    gameplayAudioSource.PlayOneShot(rotateSFX, PlayerPrefs.GetFloat("SFXVolume", 0.75f));
+                    PlayRandomPitchSFX(rotateSFX);
                 }
             }
         }
@@ -337,10 +356,16 @@ public class GameManager : MonoBehaviour
         if (isAllCorrect)
         {
             foreach (PuzzlePiece piece in allPieces) piece.LockPiecePermanently();
-            
+            if (CameraShake.Instance != null)
+            {
+                CameraShake.Instance.TriggerShake(0.18f, 0.12f);
+                Vector3 focusPos = new Vector3(offsetXToRight - 2.2f, 0f, 0f);
+                CameraShake.Instance.TriggerVictoryZoom(focusPos, 4.4f, 0.9f);
+            }
+                        
             if (gameplayAudioSource != null && solveSuccessSFX != null)
             {
-                gameplayAudioSource.PlayOneShot(solveSuccessSFX, PlayerPrefs.GetFloat("SFXVolume", 0.75f));
+                PlayRandomPitchSFX(solveSuccessSFX, PlayerPrefs.GetFloat("SFXVolume", 0.75f));
             }
 
             // Bawa ke GameUIManager untuk mematikan detak jam
@@ -382,7 +407,7 @@ public class GameManager : MonoBehaviour
         float loadedSliderRotationValue = PlayerPrefs.GetFloat("ChosenRotationSliderValue", 0.5f); 
 
         // Cari semua objek memantul yang aktif di gameplay scene
-        LocalBoundEnforcer[] gameplayEnforcers = Object.FindObjectsByType<LocalBoundEnforcer>(FindObjectsSortMode.None);
+        LocalBoundEnforcer[] gameplayEnforcers = Object.FindObjectsByType<LocalBoundEnforcer>();
     
         foreach (LocalBoundEnforcer enforcer in gameplayEnforcers)
         {
@@ -399,5 +424,13 @@ public class GameManager : MonoBehaviour
                 enforcer.SetRotationFromSlider(loadedSliderRotationValue, enforcer.maxRotationSpeed);
             }
         }
+    }
+    public void PlayRandomPitchSFX(AudioClip clip, float volumeMultiplier = 1f)
+    {
+        if (gameplayAudioSource == null || clip == null) return;
+        
+        gameplayAudioSource.pitch = Random.Range(0.93f, 1.07f);
+        float sfxVol = PlayerPrefs.GetFloat("SFXVolume", 0.75f) * volumeMultiplier;
+        gameplayAudioSource.PlayOneShot(clip, sfxVol);
     }
 }

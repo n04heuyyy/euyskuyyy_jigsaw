@@ -39,6 +39,16 @@ public class ObjectPreviewManager : MonoBehaviour
 
     [Header("Manager Connection")]
     [SerializeField] private CustomPackManager customPackManager;
+
+    void Awake()
+    {
+        if (currentAnchor != null)
+        {
+            Destroy(currentAnchor);
+        }
+        activeEnforcers.Clear();
+        customPreviewObjectsMap.Clear();
+    }
     
     void Start()
     {
@@ -74,11 +84,26 @@ public class ObjectPreviewManager : MonoBehaviour
             previewRenderTexture.Create();
         }
         if (uiTargetRawImage != null) uiTargetRawImage.texture = previewRenderTexture;
+
+        StartCoroutine(RefreshRecord());
+    }
+
+    private IEnumerator RefreshRecord()
+    {
+        yield return new WaitForEndOfFrame();
+        yield return new WaitForEndOfFrame();
+        
+        CustomPackManager packManager = Object.FindAnyObjectByType<CustomPackManager>();
+        if (packManager != null)
+        {
+            packManager.LoadAndApplySavedPackIndex();
+        }
+        UpdateBestTimeDisplay();
     }
 
     public void LoadObjectPack(int packIndex)
     {
-        CustomPackManager packManager = Object.FindFirstObjectByType<CustomPackManager>();
+        CustomPackManager packManager = Object.FindAnyObjectByType<CustomPackManager>();
         if (packManager == null || packManager.allLoadedPacks == null || packManager.allLoadedPacks.Count == 0) return;
 
         int safeIndex = Mathf.Clamp(packIndex, 0, packManager.allLoadedPacks.Count - 1);
@@ -103,8 +128,23 @@ public class ObjectPreviewManager : MonoBehaviour
     
     public void ProcessObjectData(CustomItemData[] customItems, string packFolderPath)
     {
-        // Hancurkan kandang lama dan bersihkan database map kustom
-        if (currentAnchor != null) Destroy(currentAnchor);
+        // 1. FORCE CLEAN HIERARKI PREVIEW: Musnahkan total seluruh sisa visual tiruan terdahulu
+        if (currentAnchor != null)
+        {
+            SpriteRenderer[] oldSrs = currentAnchor.GetComponentsInChildren<SpriteRenderer>(true);
+            foreach (SpriteRenderer osr in oldSrs)
+            {
+                if (osr != null && osr.gameObject != null) Destroy(osr.gameObject);
+            }
+
+            Transform[] allChildren = currentAnchor.GetComponentsInChildren<Transform>(true);
+            foreach (Transform child in allChildren)
+            {
+                if (child != null && child.gameObject != currentAnchor) Destroy(child.gameObject);
+            }
+            Destroy(currentAnchor);
+        }
+
         activeEnforcers.Clear();
         customPreviewObjectsMap.Clear(); 
 
@@ -129,6 +169,7 @@ public class ObjectPreviewManager : MonoBehaviour
             spawnedTarget.transform.localPosition = new Vector3(Random.Range(-0.5f, 0.5f), Random.Range(-0.4f, 0.4f), 0f);
 
             SpriteRenderer sr = spawnedTarget.AddComponent<SpriteRenderer>();
+            sr.enabled = false;
             StartCoroutine(ApplySpriteRuntimeAsync(sr, fullImagePath, spawnedTarget, itemData));
 
             Rigidbody2D rb = spawnedTarget.AddComponent<Rigidbody2D>();
@@ -184,60 +225,96 @@ public class ObjectPreviewManager : MonoBehaviour
     private IEnumerator ApplySpriteRuntimeAsync(SpriteRenderer sr, string path, GameObject target, CustomItemData itemData)
     {
         // Jika path hancur atau nama file kosong akibat post-save cleanup, hentikan
-        if (string.IsNullOrEmpty(path) || path.EndsWith("/") || path.EndsWith("\\"))
-        {
-            yield break;
-        }
+        if (sr == null || target == null || itemData == null) yield break;
 
-        // Sembunyikan visual objek terlebih dahulu selama proses download berjalan
         target.transform.localScale = Vector3.zero;
 
-        string finalUrl = path;
-        if (path.Contains("StreamingAssets"))
-        {
-            #if UNITY_EDITOR || UNITY_STANDALONE_WIN
-            finalUrl = "file://" + path;
-            #else
-            finalUrl = path;
-            #endif
-        }
-        else if (!path.Contains("://"))
-        {
-            finalUrl = "file://" + path;
-        }
+        Sprite spriteToApply = null;
 
-        using (UnityWebRequest request = UnityWebRequestTexture.GetTexture(finalUrl))
+        // Muat gambar via File/StreamingAssets Request
+        if (spriteToApply == null)
         {
-            yield return request.SendWebRequest();
-
-            if (request.result == UnityWebRequest.Result.Success && sr != null)
+            if (string.IsNullOrEmpty(path) || path.EndsWith("/") || path.EndsWith("\\"))
             {
-                Texture2D texture = DownloadHandlerTexture.GetContent(request);
-                texture.filterMode = FilterMode.Point;
-                Sprite sprite = Sprite.Create(texture, new Rect(0, 0, texture.width, texture.height), new Vector2(0.5f, 0.5f));
-                sr.sprite = sprite;
+                yield break;
+            }
 
-                // Hitung normalisasi dimensi ukuran setelah sprite sukses termuat sempurna
-                float maxSpriteDimension = Mathf.Max(sprite.bounds.size.x, sprite.bounds.size.y);
-                float normalizer = 1.0f / maxSpriteDimension;
-                
-                float targetClampedSize = Mathf.Lerp(1.0f, 2.0f, itemData.sizeScale); 
-                float finalScale = normalizer * targetClampedSize;
-                
-                // Terapkan langsung ukuran akhir secara instan
-                target.transform.localScale = new Vector3(finalScale, finalScale, 1f);
+            string finalUrl = path;
+            if (path.Contains("StreamingAssets"))
+            {
+                #if UNITY_EDITOR || UNITY_STANDALONE_WIN
+                finalUrl = "file://" + path;
+                #else
+                finalUrl = path;
+                #endif
+            }
+            else if (!path.Contains("://"))
+            {
+                finalUrl = "file://" + path;
+            }
 
-                LocalBoundEnforcer enforcer = target.GetComponent<LocalBoundEnforcer>();
-                if (enforcer != null) enforcer.ApplyCustomPanelRotation();
-            } 
+            using (UnityWebRequest request = UnityWebRequestTexture.GetTexture(finalUrl))
+            {
+                yield return request.SendWebRequest();
+
+                if (request.result == UnityWebRequest.Result.Success && sr != null)
+                {
+                    Texture2D texture = DownloadHandlerTexture.GetContent(request);
+                    texture.filterMode = FilterMode.Point;
+                    spriteToApply = Sprite.Create(texture, new Rect(0, 0, texture.width, texture.height), new Vector2(0.5f, 0.5f));
+                }
+            }
         }
+
+        if (spriteToApply != null && sr != null)
+        {
+            sr.sprite = spriteToApply;
+
+            float maxSpriteDimension = Mathf.Max(spriteToApply.bounds.size.x, spriteToApply.bounds.size.y);
+            float normalizer = 1.0f / maxSpriteDimension;
+            
+            float targetClampedSize = Mathf.Lerp(1.0f, 2.0f, itemData.sizeScale);
+            float finalScale = normalizer * targetClampedSize;
+            
+            yield return new WaitForSeconds(0.15f);
+
+            // Objek bisa sudah dihancurkan oleh pemuatan pack berikutnya selama jeda
+            if (sr == null || target == null) yield break;
+
+            sr.enabled = true;
+
+            StartCoroutine(SmoothScaleUpRoutine(target, finalScale));
+
+            LocalBoundEnforcer enforcer = target.GetComponent<LocalBoundEnforcer>();
+            if (enforcer != null) enforcer.ApplyCustomPanelRotation();
+        }
+    }
+
+    // Coroutine pembantu untuk memperhalus kemunculan visual objek di layar pratinjau
+    private IEnumerator SmoothScaleUpRoutine(GameObject obj, float targetScale)
+    {
+        float elapsed = 0f;
+        float duration = 0.4f; // Kecepatan transisi pemuaian (dalam detik)
+        
+        while (elapsed < duration)
+        {
+            if (obj == null) yield break;
+            elapsed += Time.deltaTime;
+            float currentProgress = Mathf.SmoothStep(0f, 1f, elapsed / duration);
+            float liveScale = Mathf.Lerp(0f, targetScale, currentProgress);
+            
+            obj.transform.localScale = new Vector3(liveScale, liveScale, 1f);
+            yield return null;
+        }
+        
+        if (obj != null) obj.transform.localScale = new Vector3(targetScale, targetScale, 1f);
     }
 
     public void UpdateBestTimeDisplay()
     {
         if (bestTimeTextDisplay == null) return;
 
-        CustomPackManager packManager = Object.FindFirstObjectByType<CustomPackManager>();
+        CustomPackManager packManager = Object.FindAnyObjectByType<CustomPackManager>();
         if (packManager == null || packManager.allLoadedPacks.Count == 0) {
             bestTimeTextDisplay.text = "Record: --:--";
             if (clearBestTimeButton != null) clearBestTimeButton.interactable = false;
@@ -251,6 +328,7 @@ public class ObjectPreviewManager : MonoBehaviour
         string currentGrid = PlayerPrefs.GetString("ChosenGridSizeSetting", "4x4"); 
         string currentSpeed = PlayerPrefs.GetString("ChosenSpeedSetting", "Normy");
 
+        // JALUR PC EXE & EDITOR (Bawaan Asli Anda)
         string packFolderPath = activePack.isCustom ? 
             Path.Combine(Application.persistentDataPath, "Object Packs", "Pack_" + activePack.packID) :
             Path.Combine(Application.streamingAssetsPath, "Default Packs", activePack.packID);
@@ -292,7 +370,7 @@ public class ObjectPreviewManager : MonoBehaviour
     {
         TriggerPopupAnimation(clearBestTimeConfirmationPopup, targetShowY);
 
-        MainMenuUIManager menuUI = Object.FindFirstObjectByType<MainMenuUIManager>();
+        MainMenuUIManager menuUI = Object.FindAnyObjectByType<MainMenuUIManager>();
         if (menuUI != null) menuUI.SetSidebarInteractable(false, false); // Blokir tombol luar
     }
 
@@ -305,7 +383,7 @@ public class ObjectPreviewManager : MonoBehaviour
         TriggerPopupAnimation(clearBestTimeConfirmationPopup, hidePositionY);
 
         // Pulihkan interaksi tombol luar
-        MainMenuUIManager menuUI = Object.FindFirstObjectByType<MainMenuUIManager>();
+        MainMenuUIManager menuUI = Object.FindAnyObjectByType<MainMenuUIManager>();
         if (menuUI != null) menuUI.SetSidebarInteractable(true, false);
     }
 
@@ -314,19 +392,23 @@ public class ObjectPreviewManager : MonoBehaviour
     {
         TriggerPopupAnimation(clearBestTimeConfirmationPopup, hidePositionY);
 
-        MainMenuUIManager menuUI = Object.FindFirstObjectByType<MainMenuUIManager>();
+        MainMenuUIManager menuUI = Object.FindAnyObjectByType<MainMenuUIManager>();
         if (menuUI != null) menuUI.SetSidebarInteractable(true, false);
     }
 
     // Bersihkan data rekor di JSON
     private void ClearRecordTime()
     {
-        CustomPackManager packManager = Object.FindFirstObjectByType<CustomPackManager>();
+        CustomPackManager packManager = Object.FindAnyObjectByType<CustomPackManager>();
         if (packManager == null || packManager.allLoadedPacks.Count == 0) return;
 
         ObjectPackConfig activePack = packManager.GetActivePackConfig();
         if (activePack == null) return;
 
+        string currentGrid = PlayerPrefs.GetString("ChosenGridSizeSetting", "4x4");
+        string currentSpeed = PlayerPrefs.GetString("ChosenSpeedSetting", "Normy");
+
+        // HAPUS DATA RECORD DI PC / EDITOR (Bawaan Asli Anda)
         string packFolderPath = activePack.isCustom ? 
             Path.Combine(Application.persistentDataPath, "Object Packs", "Pack_" + activePack.packID) :
             Path.Combine(Application.streamingAssetsPath, "Default Packs", activePack.packID);
@@ -334,9 +416,6 @@ public class ObjectPreviewManager : MonoBehaviour
         string bestTimeFilePath = Path.Combine(packFolderPath, "best_times.json");
         if (File.Exists(bestTimeFilePath))
         {
-            string currentGrid = PlayerPrefs.GetString("ChosenGridSizeSetting", "4x4");
-            string currentSpeed = PlayerPrefs.GetString("ChosenSpeedSetting", "Normy");
-
             string jsonText = File.ReadAllText(bestTimeFilePath);
             BestTimeCollection collection = JsonUtility.FromJson<BestTimeCollection>(jsonText);
             collection.records.RemoveAll(r => r.gridSize == currentGrid && r.speedMode == currentSpeed);
@@ -356,19 +435,35 @@ public class ObjectPreviewManager : MonoBehaviour
         activePopupCoroutines[panel] = StartCoroutine(SlidePopupRoutine(panel, targetY)); 
     }
 
-    IEnumerator SlidePopupRoutine(RectTransform panel, float targetY) 
-    { 
-        float elapsed = 0f; 
-        Vector2 startPos = panel.anchoredPosition; 
-        Vector2 targetPos = new Vector2(startPos.x, targetY); 
-        while (elapsed < animDuration) 
-        { 
-            elapsed += Time.deltaTime; 
-            float t = Mathf.SmoothStep(0f, 1f, elapsed / animDuration); 
-            panel.anchoredPosition = Vector2.Lerp(startPos, targetPos, t); 
-            yield return null; 
-        } 
-        panel.anchoredPosition = targetPos; 
+    IEnumerator SlidePopupRoutine(RectTransform panel, float targetY)
+    {
+        float elapsed = 0f;
+        Vector2 startPos = panel.anchoredPosition;
+        Vector2 targetPos = new Vector2(startPos.x, targetY);
+        bool isOpening = (targetY == targetShowY);
+
+        while (elapsed < animDuration)
+        {
+            elapsed += Time.deltaTime;
+            float rawT = Mathf.Clamp01(elapsed / animDuration);
+            float t;
+
+            if (isOpening)
+            {
+                float c1 = 1.70158f;
+                float c3 = c1 + 1f;
+                t = 1f + c3 * Mathf.Pow(rawT - 1f, 3f) + c1 * Mathf.Pow(rawT - 1f, 2f);
+            }
+            else
+            {
+                t = Mathf.SmoothStep(0f, 1f, rawT);
+            }
+
+            panel.anchoredPosition = Vector2.LerpUnclamped(startPos, targetPos, t);
+            yield return null;
+        }
+
+        panel.anchoredPosition = targetPos;
     }
 
     public void UpdateLiveScaleFromSlider(int slotIndex, float sliderValue)
@@ -471,7 +566,7 @@ public class ObjectPreviewManager : MonoBehaviour
 
     public void ReloadCurrentActivePackFromGlobalIndex()
     {
-        CustomPackManager packManager = Object.FindFirstObjectByType<CustomPackManager>();
+        CustomPackManager packManager = Object.FindAnyObjectByType<CustomPackManager>();
         if (packManager != null)
         {
             LoadObjectPack(packManager.currentPackIndex);

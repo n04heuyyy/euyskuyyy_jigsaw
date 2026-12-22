@@ -92,8 +92,9 @@ public class WinManager : MonoBehaviour
     {
         savedFinalTime = finalTime;
         float previousBestTime = float.MaxValue;
-        string bestTimeFilePath = Path.Combine(activePackFolderPath, "best_times.json");
 
+        // JALUR PC EXE & UNITY EDITOR (Bawaan Asli Anda)
+        string bestTimeFilePath = Path.Combine(activePackFolderPath, "best_times.json");
         if (File.Exists(bestTimeFilePath))
         {
             try
@@ -167,13 +168,14 @@ public class WinManager : MonoBehaviour
         {
             nameInput = "Anonymous";
         }
-        else if (nameInput.Length > 10)
+        else if (nameInput.Length > 12)
         {
             nameInput = nameInput.Substring(0, 12); // Tetap batasi maksimal 12 huruf
         }
-        string bestTimeFilePath = Path.Combine(activePackFolderPath, "best_times.json");
         BestTimeCollection collection = new BestTimeCollection();
+        collection.records = new List<BestTimeRecord>();
 
+        string bestTimeFilePath = Path.Combine(activePackFolderPath, "best_times.json");
         if (File.Exists(bestTimeFilePath))
         {
             try
@@ -183,6 +185,8 @@ public class WinManager : MonoBehaviour
             }
             catch { }
         }
+
+        if (collection.records == null) collection.records = new List<BestTimeRecord>();
 
         // Hapus rekor lama untuk kombinasi setup ini agar tidak duplikat
         collection.records.RemoveAll(r => r.gridSize == currentGridSetting && r.speedMode == currentSpeedSetting);
@@ -200,9 +204,15 @@ public class WinManager : MonoBehaviour
         try
         {
             string updatedJson = JsonUtility.ToJson(collection, true);
-            File.WriteAllText(bestTimeFilePath, updatedJson);
+
+            string bestTimeFilePathText = Path.Combine(activePackFolderPath, "best_times.json");
+            File.WriteAllText(bestTimeFilePathText, updatedJson);
         }
         catch { }
+
+        // Minta ObjectPreviewManager di menu utama untuk memperbarui datanya secara live jika terhubung
+        ObjectPreviewManager opm = Object.FindAnyObjectByType<ObjectPreviewManager>();
+        if (opm != null) opm.UpdateBestTimeDisplay();
 
         StartCoroutine(DismissPanelsRoutine());
     }
@@ -240,6 +250,7 @@ public class WinManager : MonoBehaviour
         panel.transform.localPosition = start;
         group.alpha = startAlpha;
 
+        // Kunci/buka interaksi UI di sini
         if (endAlpha > 0.5f)
         {
             group.interactable = true;
@@ -254,9 +265,23 @@ public class WinManager : MonoBehaviour
         while (elapsed < animDuration)
         {
             elapsed += Time.deltaTime;
-            float t = Mathf.SmoothStep(0f, 1f, elapsed / animDuration);
-            panel.transform.localPosition = Vector3.Lerp(start, target, t);
-            group.alpha = Mathf.Lerp(startAlpha, endAlpha, t);
+            float rawT = Mathf.Clamp01(elapsed / animDuration);
+            float t;
+
+            if (endAlpha > 0.5f)
+            {
+                // EaseOutBack agar membal tipis saat masuk
+                float c1 = 1.70158f;
+                float c3 = c1 + 1f;
+                t = 1f + c3 * Mathf.Pow(rawT - 1f, 3f) + c1 * Mathf.Pow(rawT - 1f, 2f);
+            }
+            else
+            {
+                t = Mathf.SmoothStep(0f, 1f, rawT);
+            }
+
+            panel.transform.localPosition = Vector3.LerpUnclamped(start, target, t);
+            group.alpha = Mathf.Lerp(startAlpha, endAlpha, rawT);
             yield return null;
         }
 

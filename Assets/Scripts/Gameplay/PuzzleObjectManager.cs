@@ -1,7 +1,6 @@
 using System.Collections;
 using System.Collections.Generic;
 using UnityEngine;
-using UnityEngine.Networking; 
 using System.IO;
 
 public class PuzzleObjectManager : MonoBehaviour
@@ -37,45 +36,6 @@ public class PuzzleObjectManager : MonoBehaviour
 
         List<CustomItemData> targetItems = new List<CustomItemData>();
 
-        #if UNITY_WEBGL && !UNITY_EDITOR
-        if (isCustomPack)
-        {
-            // Ambil data pack kustom dari PlayerPrefs Browser yang sudah didamankan sebelumnya
-            string webKey = "";
-            for (int i = 1; i <= 5; i++)
-            {
-                string keyCheck = "WebGL_CustomPack_Slot_" + i;
-                if (PlayerPrefs.HasKey(keyCheck))
-                {
-                    ObjectPackConfig savedPack = JsonUtility.FromJson<ObjectPackConfig>(PlayerPrefs.GetString(keyCheck));
-                    if (savedPack.packID == chosenPackID) { webKey = keyCheck; break; }
-                }
-            }
-
-            if (!string.IsNullOrEmpty(webKey))
-            {
-                string jsonText = PlayerPrefs.GetString(webKey);
-                ObjectPackConfig pack = JsonUtility.FromJson<ObjectPackConfig>(jsonText);
-                targetItems = pack.items;
-            }
-        }
-        else
-        {
-            // Ambil data pack default dari internal web server StreamingAssets via UnityWebRequest
-            string urlPath = Application.streamingAssetsPath + "/Default Packs/" + chosenPackID + "/pack_config.json";
-            urlPath = urlPath.Replace("\\", "/");
-
-            using (UnityWebRequest webRequest = UnityWebRequest.Get(urlPath))
-            {
-                yield return webRequest.SendWebRequest();
-                if (webRequest.result == UnityWebRequest.Result.Success)
-                {
-                    ObjectPackConfig pack = JsonUtility.FromJson<ObjectPackConfig>(webRequest.downloadHandler.text);
-                    targetItems = pack.items;
-                }
-            }
-        }
-        #else
         // PC/Editor: Gunakan operasi file IO lokal instan bawaan
         string packFolderPath = "";
         if (isCustomPack)
@@ -91,7 +51,6 @@ public class PuzzleObjectManager : MonoBehaviour
             targetItems = pack.items;
         }
         yield return null; 
-        #endif
 
         // Spawn dan load objek sprite puzzle
         int maxItemsCount = targetItems != null ? targetItems.Count : 0;
@@ -104,40 +63,12 @@ public class PuzzleObjectManager : MonoBehaviour
 
             Sprite loadedSprite = null;
 
-            #if UNITY_WEBGL && !UNITY_EDITOR
-            if (isCustomPack)
-            {
-                // Jika pack kustom, bypass ambil Sprite langsung dari RAM Cache Global
-                if (WebGLTextureCache.Instance != null && WebGLTextureCache.Instance.cachedCustomSprites.ContainsKey(i))
-                {
-                    loadedSprite = WebGLTextureCache.Instance.cachedCustomSprites[i];
-                }
-            }
-            else
-            {
-                // Jika pack default di WebGL, unduh file gambarnya asinkron dari folder StreamingAssets web server
-                string imgUrl = Application.streamingAssetsPath + "/Default Packs/" + chosenPackID + "/" + itemData.imageFileName;
-                imgUrl = imgUrl.Replace("\\", "/");
-
-                using (UnityWebRequest texRequest = UnityWebRequestTexture.GetTexture(imgUrl))
-                {
-                    yield return texRequest.SendWebRequest();
-                    if (texRequest.result == UnityWebRequest.Result.Success)
-                    {
-                        Texture2D tex = DownloadHandlerTexture.GetContent(texRequest);
-                        tex.filterMode = FilterMode.Point;
-                        loadedSprite = Sprite.Create(tex, new Rect(0, 0, tex.width, tex.height), new Vector2(0.5f, 0.5f));
-                    }
-                }
-            }
-            #else
             // PC dan editor: Ambil berkas fisik gambar di harddisk secara instan
             string imagePath = Path.Combine(packFolderPath, itemData.imageFileName);
             if (File.Exists(imagePath))
             {
                 loadedSprite = LoadSpriteFromPath(imagePath);
             }
-            #endif
 
             // Jika gagal memuat gambar pada iterasi ini, lewati spawn objek agar tidak merusak arena
             if (loadedSprite == null) continue;
