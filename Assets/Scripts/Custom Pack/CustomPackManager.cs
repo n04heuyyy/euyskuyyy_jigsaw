@@ -14,7 +14,7 @@ using System.Runtime.InteropServices;
 public partial class CustomPackManager : MonoBehaviour
 {
     [Header("UI Panels (Sliding Setup)")]
-    [SerializeField] private RectTransform customPackPanel; 
+    [SerializeField] public RectTransform customPackPanel; 
     [SerializeField] private RectTransform deleteConfirmationPopup;
 
     [Header("Input Fields & Sliders")]
@@ -104,6 +104,7 @@ public partial class CustomPackManager : MonoBehaviour
         
         SetupSlotListeners();
         LoadAllPacksFromFolders();
+        LoadAndApplySavedPackIndex();
 
         // Kunci indeks agar tidak melompat keluar dari rentang total kapasitas list folder yang ter-load
         currentPackIndex = PlayerPrefs.GetInt("SelectedObjectPackIndex", 0);
@@ -113,6 +114,18 @@ public partial class CustomPackManager : MonoBehaviour
         {
             deleteConfirmationPopup.gameObject.SetActive(true);
             deleteConfirmationPopup.anchoredPosition = new Vector2(deleteConfirmationPopup.anchoredPosition.x, hidePositionY);
+        }
+
+        if (PlayerPrefs.HasKey("SelectedObjectPackIndex"))
+        {
+            int savedPackIndex = PlayerPrefs.GetInt("SelectedObjectPackIndex", 0);
+            
+            // Amankan agar indeks tidak out-of-bounds jika ada paket kustom yang terhapus sebelumnya
+            currentPackIndex = Mathf.Clamp(savedPackIndex, 0, allLoadedPacks.Count - 1);
+        }
+        else
+        {
+            currentPackIndex = 0;
         }
 
         UpdatePackPreviewDisplay();
@@ -206,6 +219,19 @@ public partial class CustomPackManager : MonoBehaviour
         #endif
 
         if (allLoadedPacks.Count > 0 && currentPackIndex == -1) currentPackIndex = 0;
+
+        if (PlayerPrefs.HasKey("SelectedObjectPackIndex"))
+        {
+            int savedIndex = PlayerPrefs.GetInt("SelectedObjectPackIndex", 0);
+            currentPackIndex = Mathf.Clamp(savedIndex, 0, allLoadedPacks.Count - 1);
+        }
+        else
+        {
+            currentPackIndex = 0;
+        }
+
+        // Jalankan sinkronisasi pratinjau utama menu awal
+        UpdatePackPreviewDisplay();
     }
 
     #if UNITY_WEBGL && !UNITY_EDITOR
@@ -268,53 +294,14 @@ public partial class CustomPackManager : MonoBehaviour
     {
         if (previewManager == null) yield break;
 
-        #if UNITY_WEBGL && !UNITY_EDITOR
-        // Bersihkan visual sisa objek lama dari hierarchy menu utama
-        SpriteRenderer[] oldRenderers = previewManager.gameObject.GetComponentsInChildren<SpriteRenderer>(true);
-        foreach (SpriteRenderer oldSr in oldRenderers)
-        {
-            if (!oldSr.gameObject.name.Contains("Background") && oldSr.gameObject.layer != LayerMask.NameToLayer("UI"))
-            {
-                Destroy(oldSr.gameObject);
-            }
-        }
-        yield return null; 
-        previewManager.LoadObjectPack(currentPackIndex);
-        #endif
-
-        yield return new WaitForSeconds(0.15f); // Berikan waktu yang cukup bagi browser untuk instansiasi objek
+        // Berikan waktu istirahat mikro bagi alokasi memori browser
+        yield return new WaitForSeconds(0.08f);
         yield return new WaitForEndOfFrame();
 
-        SpriteRenderer[] packMenuRenderers = previewManager.gameObject.GetComponentsInChildren<SpriteRenderer>(true);
-        if (packMenuRenderers.Length == 0)
-        {
-            packMenuRenderers = Object.FindObjectsByType<SpriteRenderer>(FindObjectsSortMode.None);
-        }
-
-        // Amankan preview menu utama
-        for (int r = 0; r < packMenuRenderers.Length; r++)
-        {
-            SpriteRenderer sr = packMenuRenderers[r];
-            if (sr == null || sr.gameObject.name.Contains("Background") || sr.gameObject.layer == LayerMask.NameToLayer("UI")) 
-                continue;
-
-            for (int itemIndex = 0; itemIndex < activePack.items.Count; itemIndex++)
-            {
-                // Jika nama objek melayang cocok dengan indeks item konfigurasi pack kustom
-                if (sr.gameObject.name.Contains(itemIndex.ToString()) || r == itemIndex)
-                {
-                    sr.gameObject.SetActive(true);
-                    #if UNITY_WEBGL && !UNITY_EDITOR
-                    if (activePack.isCustom && WebGLTextureCache.Instance != null && WebGLTextureCache.Instance.cachedCustomSprites.ContainsKey(itemIndex))
-                    {
-                        Sprite cachedSprite = WebGLTextureCache.Instance.cachedCustomSprites[itemIndex];
-                        if (cachedSprite != null) sr.sprite = cachedSprite;
-                    }
-                    #endif
-                }
-            }
-        }
-
+        // Cukup perintahkan previewManager untuk memuat ulang pack dari database!
+        // Karena ApplySpriteRuntimeAsync yang baru di ObjectPreviewManager sudah otomatis 
+        // menyuplai data dari WebGLTextureCache RAM, pratinjau akan langsung menyala sendiri!
+        previewManager.LoadObjectPack(currentPackIndex);
         previewManager.UpdateBestTimeDisplay();
 
     }
@@ -322,9 +309,22 @@ public partial class CustomPackManager : MonoBehaviour
     // Perbarui fungsi panah kiri/kanan agar ikut mengubah nama teks UI
     public void ChangePackSelectionIndex(int direction)
     {
-        if (allLoadedPacks.Count == 0) return;
-        currentPackIndex = (currentPackIndex + direction + allLoadedPacks.Count) % allLoadedPacks.Count;
+        if (allLoadedPacks == null || allLoadedPacks.Count == 0) return;
+
+        currentPackIndex += direction;
+
+        if (currentPackIndex >= allLoadedPacks.Count) currentPackIndex = 0;
+        if (currentPackIndex < 0) currentPackIndex = allLoadedPacks.Count - 1;
+
+        // SIMPAN SETIAP KALI TOMBOL PANAH DIKLIK
+        SaveCurrentPackSelection();
+
         UpdatePackPreviewDisplay();
+        
+        if (previewManager != null)
+        {
+            previewManager.UpdateBestTimeDisplay();
+        }
     }
 
     void OnSlotButtonClicked(int slotIndex)
@@ -564,41 +564,9 @@ public partial class CustomPackManager : MonoBehaviour
             }
             if (previewManager != null)
             {
-                SpriteRenderer[] checkRenderers = previewManager.gameObject.GetComponentsInChildren<SpriteRenderer>(true);
-                if (checkRenderers.Length == 0)
-                {
-                    previewManager.ProcessObjectData(temporarySlots, Path.Combine(rootCustomPacksPath, "Pack_Temp"));
-                    yield return new WaitForEndOfFrame();
-                    yield return new WaitForSeconds(0.05f);
-                }
-
-                SpriteRenderer[] activeRenderers = previewManager.gameObject.GetComponentsInChildren<SpriteRenderer>(true);
-                if (activeRenderers.Length == 0) activeRenderers = Object.FindObjectsByType<SpriteRenderer>(FindObjectsSortMode.None);
-                
-                // Tata ulang penugasan Sprite berdasarkan nama identitas string objek internal
-                for (int r = 0; r < activeRenderers.Length; r++)
-                {
-                    SpriteRenderer sr = activeRenderers[r];
-                    if (sr.gameObject.name.Contains("Background") || sr.gameObject.layer == LayerMask.NameToLayer("UI")) continue;
-
-                    // Cari angka indeks slot di dalam nama gameobject renderer tersebut (0, 1, atau 2)
-                    for (int i = 0; i < temporarySlots.Length; i++)
-                    {
-                        if (sr.gameObject.name.Contains(i.ToString()) || r == i)
-                        {
-                            if (WebGLTextureCache.Instance != null && WebGLTextureCache.Instance.cachedCustomSprites.ContainsKey(i))
-                            {
-                                sr.sprite = WebGLTextureCache.Instance.cachedCustomSprites[i];
-                                sr.gameObject.SetActive(true);
-                            }
-                            else if (i == slotIndex)
-                            {
-                                sr.sprite = newSprite;
-                                sr.gameObject.SetActive(true);
-                            }
-                        }
-                    }
-                }
+                // Paksa pembuatan visual murni berbasis data array temporary saat ini
+                previewManager.ProcessObjectData(temporarySlots, Path.Combine(rootCustomPacksPath, "Pack_Temp"));
+                yield return new WaitForEndOfFrame();
             }
 
             TriggerMainPreviewRefresh();
@@ -633,34 +601,11 @@ public partial class CustomPackManager : MonoBehaviour
 
                 if (previewManager != null)
                 {
-                    // Paksa inisialisasi objek tiruan jika hierarki masih kosong
-                    SpriteRenderer[] checkRenderers = previewManager.gameObject.GetComponentsInChildren<SpriteRenderer>(true);
-                    if (checkRenderers.Length == 0)
-                    {
-                        string packID = currentEditingPack == null ? "Temp" : currentEditingPack.packID;
-                        string targetFolderPath = Path.Combine(rootCustomPacksPath, "Pack_" + packID);
-                        
-                        previewManager.ProcessObjectData(temporarySlots, targetFolderPath);
-                        yield return new WaitForEndOfFrame();
-                    }
-
-                    SpriteRenderer[] activeRenderers = previewManager.gameObject.GetComponentsInChildren<SpriteRenderer>(true);
-                    if (activeRenderers.Length == 0) activeRenderers = Object.FindObjectsByType<SpriteRenderer>(FindObjectsSortMode.None);
-
-                    int validItemIndex = 0;
-                    for (int r = 0; r < activeRenderers.Length; r++)
-                    {
-                        SpriteRenderer sr = activeRenderers[r];
-                        if (sr.gameObject.name.Contains("Background") || sr.gameObject.layer == LayerMask.NameToLayer("UI")) continue;
-
-                        if (validItemIndex == slotIndex)
-                        {
-                            sr.sprite = newSprite;
-                            sr.gameObject.SetActive(true);
-                            break; 
-                        }
-                        validItemIndex++;
-                    }
+                    string packID = currentEditingPack == null ? "Temp" : currentEditingPack.packID;
+                    string targetFolderPath = Path.Combine(rootCustomPacksPath, "Pack_" + packID);
+                    
+                    previewManager.ProcessObjectData(temporarySlots, targetFolderPath);
+                    yield return new WaitForEndOfFrame();
                 }
 
                 TriggerMainPreviewRefresh();
@@ -685,6 +630,23 @@ public partial class CustomPackManager : MonoBehaviour
         // Jika hanya tersisa 1 objek, dilarang delete
         if (totalFilled <= 1) return;
 
+        #if UNITY_WEBGL && !UNITY_EDITOR
+        // FIX DELETE RAM VISUAL WEBGL: Geser data cache gambar di RAM agar selaras dengan Shift-Up array
+        if (WebGLTextureCache.Instance != null)
+        {
+            for (int i = slotIndex; i < temporarySlots.Length - 1; i++)
+            {
+                if (WebGLTextureCache.Instance.cachedCustomSprites.ContainsKey(i + 1))
+                    WebGLTextureCache.Instance.cachedCustomSprites[i] = WebGLTextureCache.Instance.cachedCustomSprites[i + 1];
+                else
+                    if (WebGLTextureCache.Instance.cachedCustomSprites.ContainsKey(i)) WebGLTextureCache.Instance.cachedCustomSprites.Remove(i);
+            }
+            int lastIndex = temporarySlots.Length - 1;
+            if (WebGLTextureCache.Instance.cachedCustomSprites.ContainsKey(lastIndex)) 
+                WebGLTextureCache.Instance.cachedCustomSprites.Remove(lastIndex);
+        }
+        #endif
+
         // Jalankan alur pergeseran slot (Shift-Up)
         for (int i = slotIndex; i < temporarySlots.Length - 1; i++)
         {
@@ -695,6 +657,11 @@ public partial class CustomPackManager : MonoBehaviour
         currentSelectedSlotIndex = 0;
         
         RefreshAllSlotTextsAndVisuals();
+        if (previewManager != null)
+        {
+            string packID = currentEditingPack == null ? "Temp" : currentEditingPack.packID;
+            previewManager.ProcessObjectData(temporarySlots, Path.Combine(rootCustomPacksPath, "Pack_" + packID));
+        }
         TriggerMainPreviewRefresh();
         UpdateSlotDeleteButtonsVisibility();
         UpdateSlotInteractivity();
@@ -769,6 +736,7 @@ public partial class CustomPackManager : MonoBehaviour
 
     void OnSizeSliderChanged(float val)
     {
+
         if (currentSelectedSlotIndex != -1 && temporarySlots[currentSelectedSlotIndex] != null)
         {
             temporarySlots[currentSelectedSlotIndex].sizeScale = val;
@@ -1479,4 +1447,43 @@ public partial class CustomPackManager : MonoBehaviour
         return ""; 
         #endif
     }
+
+    public void LoadAndApplySavedPackIndex()
+    {
+        if (allLoadedPacks == null || allLoadedPacks.Count == 0) return;
+
+        // Baca index yang tersimpan
+        int savedIndex = PlayerPrefs.GetInt("SelectedObjectPackIndex", 0);
+
+        // Amankan jika nilai index tidak valid
+        if (savedIndex < 0 || savedIndex >= allLoadedPacks.Count)
+        {
+            savedIndex = 0;
+        }
+
+        currentPackIndex = savedIndex;
+
+        // Kunci registrasi ke PlayerPrefs
+        SaveCurrentPackSelection();
+
+        // Refresh visual pratinjau utama
+        UpdatePackPreviewDisplay();
+    }
+
+    public void SaveCurrentPackSelection()
+    {
+        if (allLoadedPacks == null || allLoadedPacks.Count == 0) return;
+
+        int safeIndex = Mathf.Clamp(currentPackIndex, 0, allLoadedPacks.Count - 1);
+        ObjectPackConfig activePack = allLoadedPacks[safeIndex];
+
+        if (activePack != null)
+        {
+            PlayerPrefs.SetInt("SelectedObjectPackIndex", safeIndex);
+            PlayerPrefs.SetString("SelectedObjectPackID", activePack.packID);
+            PlayerPrefs.SetInt("SelectedObjectPackIsCustom", activePack.isCustom ? 1 : 0);
+            PlayerPrefs.Save(); // Paksa simpan ke browser WebGL IndexedDB
+        }
+    }
 }
+

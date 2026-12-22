@@ -39,6 +39,16 @@ public class ObjectPreviewManager : MonoBehaviour
 
     [Header("Manager Connection")]
     [SerializeField] private CustomPackManager customPackManager;
+
+    void Awake()
+    {
+        if (currentAnchor != null)
+        {
+            Destroy(currentAnchor);
+        }
+        activeEnforcers.Clear();
+        customPreviewObjectsMap.Clear();
+    }
     
     void Start()
     {
@@ -74,6 +84,21 @@ public class ObjectPreviewManager : MonoBehaviour
             previewRenderTexture.Create();
         }
         if (uiTargetRawImage != null) uiTargetRawImage.texture = previewRenderTexture;
+
+        StartCoroutine(RefreshRecord());
+    }
+
+    private IEnumerator RefreshRecord()
+    {
+        yield return new WaitForEndOfFrame();
+        yield return new WaitForEndOfFrame();
+        
+        CustomPackManager packManager = Object.FindFirstObjectByType<CustomPackManager>();
+        if (packManager != null)
+        {
+            packManager.LoadAndApplySavedPackIndex();
+        }
+        UpdateBestTimeDisplay();
     }
 
     public void LoadObjectPack(int packIndex)
@@ -103,8 +128,23 @@ public class ObjectPreviewManager : MonoBehaviour
     
     public void ProcessObjectData(CustomItemData[] customItems, string packFolderPath)
     {
-        // Hancurkan kandang lama dan bersihkan database map kustom
-        if (currentAnchor != null) Destroy(currentAnchor);
+        // 1. FORCE CLEAN HIERARKI BROWSER & PC: Musnahkan total seluruh sisa visual tiruan terdahulu
+        if (currentAnchor != null)
+        {
+            SpriteRenderer[] oldSrs = currentAnchor.GetComponentsInChildren<SpriteRenderer>(true);
+            foreach (SpriteRenderer osr in oldSrs)
+            {
+                if (osr != null && osr.gameObject != null) Destroy(osr.gameObject);
+            }
+
+            Transform[] allChildren = currentAnchor.GetComponentsInChildren<Transform>(true);
+            foreach (Transform child in allChildren)
+            {
+                if (child != null && child.gameObject != currentAnchor) Destroy(child.gameObject);
+            }
+            Destroy(currentAnchor);
+        }
+
         activeEnforcers.Clear();
         customPreviewObjectsMap.Clear(); 
 
@@ -129,6 +169,7 @@ public class ObjectPreviewManager : MonoBehaviour
             spawnedTarget.transform.localPosition = new Vector3(Random.Range(-0.5f, 0.5f), Random.Range(-0.4f, 0.4f), 0f);
 
             SpriteRenderer sr = spawnedTarget.AddComponent<SpriteRenderer>();
+            sr.enabled = false;
             StartCoroutine(ApplySpriteRuntimeAsync(sr, fullImagePath, spawnedTarget, itemData));
 
             Rigidbody2D rb = spawnedTarget.AddComponent<Rigidbody2D>();
@@ -184,53 +225,110 @@ public class ObjectPreviewManager : MonoBehaviour
     private IEnumerator ApplySpriteRuntimeAsync(SpriteRenderer sr, string path, GameObject target, CustomItemData itemData)
     {
         // Jika path hancur atau nama file kosong akibat post-save cleanup, hentikan
-        if (string.IsNullOrEmpty(path) || path.EndsWith("/") || path.EndsWith("\\"))
-        {
-            yield break;
-        }
+        if (sr == null || target == null || itemData == null) yield break;
 
-        // Sembunyikan visual objek terlebih dahulu selama proses download berjalan
         target.transform.localScale = Vector3.zero;
 
-        string finalUrl = path;
-        if (path.Contains("StreamingAssets"))
-        {
-            #if UNITY_EDITOR || UNITY_STANDALONE_WIN
-            finalUrl = "file://" + path;
-            #else
-            finalUrl = path;
-            #endif
-        }
-        else if (!path.Contains("://"))
-        {
-            finalUrl = "file://" + path;
-        }
+        Sprite spriteToApply = null;
 
-        using (UnityWebRequest request = UnityWebRequestTexture.GetTexture(finalUrl))
-        {
-            yield return request.SendWebRequest();
+        // Ambil info pack aktif saat ini
+        CustomPackManager packManager = Object.FindFirstObjectByType<CustomPackManager>();
+        
+        // Cek apakah sedang berada di dalam mode Add/Edit Pack panel
+        bool isEditingPanelOpen = packManager != null && packManager.customPackPanel != null && packManager.customPackPanel.gameObject.activeInHierarchy;
+        ObjectPackConfig activePack = (packManager != null) ? packManager.GetActivePackConfig() : null;
 
-            if (request.result == UnityWebRequest.Result.Success && sr != null)
+        // FIX ASET KUSTOM TERBAWA KE DEFAULT:
+        // HANYA ambil dari WebGLTextureCache jika Pack yang sedang dimuat BENAR-BENAR Custom Pack!
+        #if UNITY_WEBGL && !UNITY_EDITOR
+        if (isEditingPanelOpen || (activePack != null && activePack.isCustom))
+        {
+            int extractedSlotIndex = -1;
+            if (target.name.Contains("Slot_0")) extractedSlotIndex = 0;
+            else if (target.name.Contains("Slot_1")) extractedSlotIndex = 1;
+            else if (target.name.Contains("Slot_2")) extractedSlotIndex = 2;
+
+            if (extractedSlotIndex != -1 && WebGLTextureCache.Instance != null && WebGLTextureCache.Instance.cachedCustomSprites.ContainsKey(extractedSlotIndex))
             {
-                Texture2D texture = DownloadHandlerTexture.GetContent(request);
-                texture.filterMode = FilterMode.Point;
-                Sprite sprite = Sprite.Create(texture, new Rect(0, 0, texture.width, texture.height), new Vector2(0.5f, 0.5f));
-                sr.sprite = sprite;
-
-                // Hitung normalisasi dimensi ukuran setelah sprite sukses termuat sempurna
-                float maxSpriteDimension = Mathf.Max(sprite.bounds.size.x, sprite.bounds.size.y);
-                float normalizer = 1.0f / maxSpriteDimension;
-                
-                float targetClampedSize = Mathf.Lerp(1.0f, 2.0f, itemData.sizeScale); 
-                float finalScale = normalizer * targetClampedSize;
-                
-                // Terapkan langsung ukuran akhir secara instan
-                target.transform.localScale = new Vector3(finalScale, finalScale, 1f);
-
-                LocalBoundEnforcer enforcer = target.GetComponent<LocalBoundEnforcer>();
-                if (enforcer != null) enforcer.ApplyCustomPanelRotation();
-            } 
+                spriteToApply = WebGLTextureCache.Instance.cachedCustomSprites[extractedSlotIndex];
+            }
         }
+        #endif
+
+        // Jika Pack Default atau tidak ada di RAM Cache, muat via File/StreamingAssets Request
+        if (spriteToApply == null)
+        {
+            if (string.IsNullOrEmpty(path) || path.EndsWith("/") || path.EndsWith("\\"))
+            {
+                yield break;
+            }
+
+            string finalUrl = path;
+            if (path.Contains("StreamingAssets"))
+            {
+                #if UNITY_EDITOR || UNITY_STANDALONE_WIN
+                finalUrl = "file://" + path;
+                #else
+                finalUrl = path;
+                #endif
+            }
+            else if (!path.Contains("://"))
+            {
+                finalUrl = "file://" + path;
+            }
+
+            using (UnityWebRequest request = UnityWebRequestTexture.GetTexture(finalUrl))
+            {
+                yield return request.SendWebRequest();
+
+                if (request.result == UnityWebRequest.Result.Success && sr != null)
+                {
+                    Texture2D texture = DownloadHandlerTexture.GetContent(request);
+                    texture.filterMode = FilterMode.Point;
+                    spriteToApply = Sprite.Create(texture, new Rect(0, 0, texture.width, texture.height), new Vector2(0.5f, 0.5f));
+                }
+            }
+        }
+
+        if (spriteToApply != null && sr != null)
+        {
+            sr.sprite = spriteToApply;
+
+            float maxSpriteDimension = Mathf.Max(spriteToApply.bounds.size.x, spriteToApply.bounds.size.y);
+            float normalizer = 1.0f / maxSpriteDimension;
+            
+            float targetClampedSize = Mathf.Lerp(1.0f, 2.0f, itemData.sizeScale);
+            float finalScale = normalizer * targetClampedSize;
+            
+            yield return new WaitForSeconds(0.15f);
+
+            sr.enabled = true;
+
+            StartCoroutine(SmoothScaleUpRoutine(target, finalScale));
+
+            LocalBoundEnforcer enforcer = target.GetComponent<LocalBoundEnforcer>();
+            if (enforcer != null) enforcer.ApplyCustomPanelRotation();
+        }
+    }
+
+    // Coroutine pembantu untuk memperhalus kemunculan visual objek di layar pratinjau
+    private IEnumerator SmoothScaleUpRoutine(GameObject obj, float targetScale)
+    {
+        float elapsed = 0f;
+        float duration = 0.4f; // Kecepatan transisi pemuaian (dalam detik)
+        
+        while (elapsed < duration)
+        {
+            if (obj == null) yield break;
+            elapsed += Time.deltaTime;
+            float currentProgress = Mathf.SmoothStep(0f, 1f, elapsed / duration);
+            float liveScale = Mathf.Lerp(0f, targetScale, currentProgress);
+            
+            obj.transform.localScale = new Vector3(liveScale, liveScale, 1f);
+            yield return null;
+        }
+        
+        if (obj != null) obj.transform.localScale = new Vector3(targetScale, targetScale, 1f);
     }
 
     public void UpdateBestTimeDisplay()
@@ -251,6 +349,31 @@ public class ObjectPreviewManager : MonoBehaviour
         string currentGrid = PlayerPrefs.GetString("ChosenGridSizeSetting", "4x4"); 
         string currentSpeed = PlayerPrefs.GetString("ChosenSpeedSetting", "Normy");
 
+        #if UNITY_WEBGL && !UNITY_EDITOR
+        string webRecordKey = $"WebGL_BestTime_{activePack.packID}";
+        if (PlayerPrefs.HasKey(webRecordKey))
+        {
+            try
+            {
+                string jsonText = PlayerPrefs.GetString(webRecordKey);
+                BestTimeCollection collection = JsonUtility.FromJson<BestTimeCollection>(jsonText);
+                BestTimeRecord record = collection.records.Find(r => r.gridSize == currentGrid && r.speedMode == currentSpeed);
+                
+                if (record != null)
+                {
+                    int minutes = Mathf.FloorToInt(record.timeInSeconds / 60F);
+                    int seconds = Mathf.FloorToInt(record.timeInSeconds % 60F);
+                    
+                    bestTimeTextDisplay.text = $"Record: {minutes:00}:{seconds:00}";
+                    if (bestTimePlayerNameTextDisplay != null) bestTimePlayerNameTextDisplay.text = $"by {record.playerName}";
+                    if (clearBestTimeButton != null) clearBestTimeButton.interactable = true;
+                    return;
+                }
+            }
+            catch { }
+        }
+        #else
+        // JALUR PC EXE & EDITOR (Bawaan Asli Anda)
         string packFolderPath = activePack.isCustom ? 
             Path.Combine(Application.persistentDataPath, "Object Packs", "Pack_" + activePack.packID) :
             Path.Combine(Application.streamingAssetsPath, "Default Packs", activePack.packID);
@@ -281,6 +404,7 @@ public class ObjectPreviewManager : MonoBehaviour
             }
             catch { }
         }
+        #endif
 
         bestTimeTextDisplay.text = "Record: --:--";
         if (bestTimePlayerNameTextDisplay != null) bestTimePlayerNameTextDisplay.text = "-";
@@ -327,6 +451,25 @@ public class ObjectPreviewManager : MonoBehaviour
         ObjectPackConfig activePack = packManager.GetActivePackConfig();
         if (activePack == null) return;
 
+        string currentGrid = PlayerPrefs.GetString("ChosenGridSizeSetting", "4x4");
+        string currentSpeed = PlayerPrefs.GetString("ChosenSpeedSetting", "Normy");
+
+        #if UNITY_WEBGL && !UNITY_EDITOR
+        // HAPUS DATA RECORD DI BROWSER WEBGL
+        string webRecordKey = $"WebGL_BestTime_{activePack.packID}";
+        if (PlayerPrefs.HasKey(webRecordKey))
+        {
+            string jsonText = PlayerPrefs.GetString(webRecordKey);
+            BestTimeCollection collection = JsonUtility.FromJson<BestTimeCollection>(jsonText);
+            collection.records.RemoveAll(r => r.gridSize == currentGrid && r.speedMode == currentSpeed);
+
+            string updatedJson = JsonUtility.ToJson(collection, true);
+            PlayerPrefs.SetString(webRecordKey, updatedJson);
+            PlayerPrefs.Save();
+            UpdateBestTimeDisplay();
+        }
+        #else
+        // HAPUS DATA RECORD DI PC / EDITOR (Bawaan Asli Anda)
         string packFolderPath = activePack.isCustom ? 
             Path.Combine(Application.persistentDataPath, "Object Packs", "Pack_" + activePack.packID) :
             Path.Combine(Application.streamingAssetsPath, "Default Packs", activePack.packID);
@@ -334,9 +477,6 @@ public class ObjectPreviewManager : MonoBehaviour
         string bestTimeFilePath = Path.Combine(packFolderPath, "best_times.json");
         if (File.Exists(bestTimeFilePath))
         {
-            string currentGrid = PlayerPrefs.GetString("ChosenGridSizeSetting", "4x4");
-            string currentSpeed = PlayerPrefs.GetString("ChosenSpeedSetting", "Normy");
-
             string jsonText = File.ReadAllText(bestTimeFilePath);
             BestTimeCollection collection = JsonUtility.FromJson<BestTimeCollection>(jsonText);
             collection.records.RemoveAll(r => r.gridSize == currentGrid && r.speedMode == currentSpeed);
@@ -346,6 +486,7 @@ public class ObjectPreviewManager : MonoBehaviour
             
             UpdateBestTimeDisplay();
         }
+        #endif
     }
 
     // Fungsi animasi sliding

@@ -21,6 +21,7 @@ public class GameUIManager : MonoBehaviour
     [SerializeField] private GameObject pauseOverlayPanel;
     [SerializeField] private AudioSource bgmAudioSource;
     private bool isPaused = false;
+    public static bool IsInputBlockedByUnpause { get; private set; } = false;
     
     private bool isWaitingForConfirmation = false;
     private Coroutine currentResetCoroutine;
@@ -99,18 +100,22 @@ public class GameUIManager : MonoBehaviour
 
     IEnumerator UnpauseGameRoutine()
     {
-        // Tunggu hingga akhir frame agar klik tidak bocor ke sistem drag kepingan
-        yield return new WaitForEndOfFrame();
+        IsInputBlockedByUnpause = true;
         isPaused = false;
-        Time.timeScale = 1f; // Jalankan lagi time physics
+        
+        // Sembunyikan layar jeda
+        if (pauseOverlayPanel != null) pauseOverlayPanel.SetActive(false);
 
         if (bgmAudioSource != null) 
         {
             bgmAudioSource.UnPause(); // Jalankan musik kembali
         }
 
-        // Sembunyikan layar jeda
-        if (pauseOverlayPanel != null) pauseOverlayPanel.SetActive(false);
+        Time.timeScale = 1f; // Jalankan lagi time physics
+
+        yield return new WaitForEndOfFrame();
+
+        IsInputBlockedByUnpause = false;
     }
 
     public void OnQuitToMainMenuClicked()

@@ -92,8 +92,25 @@ public class WinManager : MonoBehaviour
     {
         savedFinalTime = finalTime;
         float previousBestTime = float.MaxValue;
-        string bestTimeFilePath = Path.Combine(activePackFolderPath, "best_times.json");
+        // Ambil ID paket aktif saat ini untuk dijadikan Key unik di WebGL PlayerPrefs
+        string chosenPackID = PlayerPrefs.GetString("SelectedObjectPackID", "");
 
+        #if UNITY_WEBGL && !UNITY_EDITOR
+        string webRecordKey = $"WebGL_BestTime_{chosenPackID}";
+        if (PlayerPrefs.HasKey(webRecordKey))
+        {
+            try
+            {
+                string jsonText = PlayerPrefs.GetString(webRecordKey);
+                BestTimeCollection collection = JsonUtility.FromJson<BestTimeCollection>(jsonText);
+                BestTimeRecord record = collection.records.Find(r => r.gridSize == currentGridSetting && r.speedMode == currentSpeedSetting);
+                if (record != null) previousBestTime = record.timeInSeconds;
+            }
+            catch { }
+        }
+        #else
+        // JALUR PC EXE & UNITY EDITOR (Bawaan Asli Anda)
+        string bestTimeFilePath = Path.Combine(activePackFolderPath, "best_times.json");
         if (File.Exists(bestTimeFilePath))
         {
             try
@@ -105,6 +122,7 @@ public class WinManager : MonoBehaviour
             }
             catch { }
         }
+        #endif
 
         isNewRecordAchieved = (savedFinalTime < previousBestTime);
 
@@ -171,9 +189,23 @@ public class WinManager : MonoBehaviour
         {
             nameInput = nameInput.Substring(0, 12); // Tetap batasi maksimal 12 huruf
         }
-        string bestTimeFilePath = Path.Combine(activePackFolderPath, "best_times.json");
+        string chosenPackID = PlayerPrefs.GetString("SelectedObjectPackID", "");
         BestTimeCollection collection = new BestTimeCollection();
+        collection.records = new List<BestTimeRecord>();
 
+        #if UNITY_WEBGL && !UNITY_EDITOR
+        string webRecordKey = $"WebGL_BestTime_{chosenPackID}";
+        if (PlayerPrefs.HasKey(webRecordKey))
+        {
+            try
+            {
+                string jsonText = PlayerPrefs.GetString(webRecordKey);
+                collection = JsonUtility.FromJson<BestTimeCollection>(jsonText);
+            }
+            catch { }
+        }
+        #else
+        string bestTimeFilePath = Path.Combine(activePackFolderPath, "best_times.json");
         if (File.Exists(bestTimeFilePath))
         {
             try
@@ -183,6 +215,9 @@ public class WinManager : MonoBehaviour
             }
             catch { }
         }
+        #endif
+
+        if (collection.records == null) collection.records = new List<BestTimeRecord>();
 
         // Hapus rekor lama untuk kombinasi setup ini agar tidak duplikat
         collection.records.RemoveAll(r => r.gridSize == currentGridSetting && r.speedMode == currentSpeedSetting);
@@ -200,9 +235,21 @@ public class WinManager : MonoBehaviour
         try
         {
             string updatedJson = JsonUtility.ToJson(collection, true);
-            File.WriteAllText(bestTimeFilePath, updatedJson);
+
+            #if UNITY_WEBGL && !UNITY_EDITOR
+            // Tembak masuk ke memori browser dan amankan agar tidak hilang saat refresh halaman
+            PlayerPrefs.SetString(webRecordKey, updatedJson);
+            PlayerPrefs.Save();
+            #else
+            string bestTimeFilePathText = Path.Combine(activePackFolderPath, "best_times.json");
+            File.WriteAllText(bestTimeFilePathText, updatedJson);
+            #endif
         }
         catch { }
+
+        // Minta ObjectPreviewManager di menu utama untuk memperbarui datanya secara live jika terhubung
+        ObjectPreviewManager opm = Object.FindFirstObjectByType<ObjectPreviewManager>();
+        if (opm != null) opm.UpdateBestTimeDisplay();
 
         StartCoroutine(DismissPanelsRoutine());
     }

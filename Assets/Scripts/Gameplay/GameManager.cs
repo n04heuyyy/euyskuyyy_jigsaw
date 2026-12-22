@@ -191,6 +191,8 @@ public class GameManager : MonoBehaviour
 
     void Update()
     {
+        if (GameUIManager.IsInputBlockedByUnpause) return;
+        
         Mouse currentMouse = Mouse.current;
         if (currentMouse == null) return;
 
