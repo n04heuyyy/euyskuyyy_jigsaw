@@ -1,4 +1,5 @@
 using UnityEngine;
+using System.Collections;
 
 public class PuzzlePiece : MonoBehaviour
 {
@@ -19,6 +20,15 @@ public class PuzzlePiece : MonoBehaviour
     // Digunakan GameManager agar bisa membaca koordinatnya
     public int GetCurrentX() => currentX;
     public int GetCurrentY() => currentY;
+
+    [Header("Polishing Stuff")]
+    [SerializeField] private GameObject snapParticlePrefab;
+    private Coroutine snapPopCoroutine;
+    private Coroutine snapMoveCoroutine;
+    private Vector3 initialBaseScale;
+    private Coroutine rotateCoroutine;
+    private Quaternion targetRotation;
+    private bool isRotationInitialized = false;
 
     void Awake()
     {
@@ -68,17 +78,36 @@ public class PuzzlePiece : MonoBehaviour
         myRenderer.GetPropertyBlock(block);
         block.SetVector("_MainTex_ST", new Vector4(tilingX, tilingY, offsetX, offsetY));
         myRenderer.SetPropertyBlock(block);
+        initialBaseScale = transform.localScale;
     }
 
     public void RotatePiece()
     {
-        if (isLockedPermanently) return;
+        if (!isRotationInitialized)
+        {
+            targetRotation = transform.rotation;
+            isRotationInitialized = true;
+        }
 
-        transform.Rotate(0, 0, -90);
         currentRotation = (currentRotation + 1) % 4;
+        targetRotation *= Quaternion.Euler(0, 0, -90f);
+
+        if (rotateCoroutine != null) StopCoroutine(rotateCoroutine);
+        rotateCoroutine = StartCoroutine(SmoothRotateRoutine());
+    }
+
+    private IEnumerator SmoothRotateRoutine()
+    {
+        while (Quaternion.Angle(transform.rotation, targetRotation) > 0.5f)
+        {
+            transform.rotation = Quaternion.Slerp(transform.rotation, targetRotation, Time.deltaTime * 18f);
+            yield return null;
+        }
+
+        transform.rotation = targetRotation;
         
-        // Setiap rotasi, cek apakah mengubah status kemenangan game
-        gameManager.CheckWinCondition();
+        // Cek kondisi menang hanya setelah animasi putar selesai agar sinkron
+        if (gameManager != null) gameManager.CheckWinCondition();
     }
 
     // FSnap magnetik bebas ke grid terdekat
@@ -117,7 +146,8 @@ public class PuzzlePiece : MonoBehaviour
                     gameManager.originGridPos.y + (currentY * gameManager.pieceSize),
                     transform.position.z
                 );
-                transform.position = snapWorldPos;
+                if (snapMoveCoroutine != null) StopCoroutine(snapMoveCoroutine);
+                snapMoveCoroutine = StartCoroutine(MagneticSnapRoutine(snapWorldPos));
             }
         }
         else
@@ -129,6 +159,26 @@ public class PuzzlePiece : MonoBehaviour
 
         // Selalu cek kondisi menang setiap kali ada kepingan yang berpindah tempat
         gameManager.CheckWinCondition();
+    }
+
+    private IEnumerator MagneticSnapRoutine(Vector3 targetPos)
+    {
+        Vector3 startPos = transform.position;
+        float duration = 0.1f;
+        float elapsed = 0f;
+
+        while (elapsed < duration)
+        {
+            elapsed += Time.deltaTime;
+            float t = elapsed / duration;
+            // Ease-out cepat di awal, melambat mulus saat masuk ke slot grid
+            float easedT = 1f - Mathf.Pow(1f - t, 3f);
+            transform.position = Vector3.Lerp(startPos, targetPos, easedT);
+            yield return null;
+        }
+
+        transform.position = targetPos;
+        TriggerSnapJuice();
     }
 
     public bool CheckIfCorrect()
@@ -154,5 +204,36 @@ public class PuzzlePiece : MonoBehaviour
         myRenderer = GetComponent<Renderer>();
         propBlock = new MaterialPropertyBlock();
         isUVInitialized = true;
+    }
+
+    public void TriggerSnapJuice()
+    {
+        if (CameraShake.Instance != null) CameraShake.Instance.TriggerShake(0.08f, 0.05f);
+        if (snapParticlePrefab != null)
+        {
+            Instantiate(snapParticlePrefab, transform.position + new Vector3(0, 0, -0.5f), Quaternion.identity);
+        }
+
+        if (snapPopCoroutine != null) StopCoroutine(snapPopCoroutine);
+        snapPopCoroutine = StartCoroutine(SnapBounceRoutine());
+    }
+
+    private IEnumerator SnapBounceRoutine()
+    {
+        Vector3 peakScale = initialBaseScale * 1.15f;
+        float duration = 0.14f;
+        float elapsed = 0f;
+
+        while (elapsed < duration)
+        {
+            elapsed += Time.deltaTime;
+            float t = elapsed / duration;
+            // Membal naik lalu kembali mulus ke ukuran normal
+            float curve = Mathf.Sin(t * Mathf.PI); 
+            transform.localScale = Vector3.Lerp(initialBaseScale, peakScale, curve);
+            yield return null;
+        }
+
+        transform.localScale = initialBaseScale;
     }
 }

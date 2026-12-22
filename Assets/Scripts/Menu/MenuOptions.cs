@@ -89,7 +89,6 @@ public class MenuOptions : MonoBehaviour
         PlayerPrefs.SetFloat("SFXVolume", value);
         PlayerPrefs.Save();
 
-        // KUNCI FIX: Ubah properti volume AudioSource preview secara real-time saat slider digeser!
         if (previewAudioSource != null)
         {
             previewAudioSource.volume = value;
@@ -133,7 +132,7 @@ public class MenuOptions : MonoBehaviour
 
     public void CloseOptionsPanel()
     {
-        MainMenuUIManager menuUI = Object.FindFirstObjectByType<MainMenuUIManager>();
+        MainMenuUIManager menuUI = Object.FindAnyObjectByType<MainMenuUIManager>();
         if (menuUI != null)
         {
             menuUI.SetSidebarInteractable(true, false);
