@@ -13,6 +13,12 @@ Contains different object packs with grid and speed setup, records, and custom p
 * Drag pieces with left click and rotate with right click, drop and it will snap to grid.
 * Reset button and pause button included
 
+<img src="Euyjigsaw screenshots/euy1.png" width="100%" alt="Project 1" />
+<img src="Euyjigsaw screenshots/euy2.png" width="100%" alt="Project 1" />
+<img src="Euyjigsaw screenshots/euy3.png" width="100%" alt="Project 1" />
+<img src="Euyjigsaw screenshots/euy4.png" width="100%" alt="Project 1" />
+<img src="Euyjigsaw screenshots/euy5.png" width="100%" alt="Project 1" />
+
 # Euyskuyyy Polishing Package (22/12/2026)
 Contains these polishing stuff:
 * Audio pitch variation on SFX
